@@ -23,15 +23,26 @@ power=0
 energy_today=0
 energy_total=0
 
+# Write via a temp file + mv so the app never reads a half-written file.
 write_json() {
     printf '{"power":%.2f,"energy_today":%.3f,"energy_total":%.3f}\n' \
-        "$power" "$energy_today" "$energy_total" > "$JSONFILE"
+        "$power" "$energy_today" "$energy_total" > "$JSONFILE.tmp" &&
+        mv -f "$JSONFILE.tmp" "$JSONFILE"
+}
+
+# Accept only plain decimal numbers; anything else on the topic is ignored.
+is_number() {
+    case "$1" in
+        ''|-|.|-.|*[!0-9.-]*|?*-*|*.*.*) return 1 ;;
+    esac
+    return 0
 }
 
 write_json
 
 # shellcheck disable=SC2086
 mosquitto_sub $ARGS -t "$MQTT_BASE_TOPIC/#" -v | while read -r topic value; do
+    is_number "$value" || continue
     case "$topic" in
         "$MQTT_BASE_TOPIC/power/get")                power="$value" ;;
         "$MQTT_BASE_TOPIC/energycounter_today/get")  energy_today="$value" ;;
