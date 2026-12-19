@@ -2,9 +2,24 @@
 CONF=/mnt/data/tsc/mqtt-solar-bridge.conf
 [ -f "$CONF" ] && . "$CONF"
 
+LOCKFILE=/var/run/mqtt-solar-bridge.pid
+if [ -r "$LOCKFILE" ]; then
+    OLD_PID=$(cat "$LOCKFILE" 2>/dev/null)
+    if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+        exit 0
+    fi
+fi
+echo $$ > "$LOCKFILE"
+cleanup() { rm -f "$LOCKFILE"; }
+trap cleanup 0
+trap 'cleanup; exit 0' HUP INT TERM
+
 MQTT_HOST="${MQTT_HOST:-localhost}"
 MQTT_BASE_TOPIC="${MQTT_BASE_TOPIC:-smart-plug-pv}"
 JSONFILE="${JSONFILE:-/qmf/www/tsc/solar.json}"
+# Readings below MIN_POWER watts (either sign) count as 0: the inverter's
+# night-time standby draw, not production.
+MIN_POWER="${MIN_POWER:-2}"
 
 ARGS="-h $MQTT_HOST"
 [ -n "$MQTT_PORT" ] && ARGS="$ARGS -p $MQTT_PORT"
@@ -44,7 +59,7 @@ write_json
 mosquitto_sub $ARGS -t "$MQTT_BASE_TOPIC/#" -v | while read -r topic value; do
     is_number "$value" || continue
     case "$topic" in
-        "$MQTT_BASE_TOPIC/power/get")                power="$value" ;;
+        "$MQTT_BASE_TOPIC/power/get")                power=$(awk -v p="$value" -v m="$MIN_POWER" 'BEGIN { print (p < m && p > -m) ? 0 : p }') ;;
         "$MQTT_BASE_TOPIC/energycounter_today/get")  energy_today="$value" ;;
         "$MQTT_BASE_TOPIC/energycounter/get")        energy_total="$value" ;;
         *) continue ;;
